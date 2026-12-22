@@ -47,4 +47,10 @@ class RoadMapTest {
         val found = (0 until 4_000).count { real.limit(3.40 + (it / 40) * 0.0008, -76.55 + (it % 40) * 0.0012, 0f) != null }
         assert(found > 50) { "solo $found puntos de Cali con límite" }
     }
+
+    @Test fun `un tipo oculto no tapa el siguiente aviso`() {
+        assertEquals(AlertKind.BUMP, map.alert(3.4545, -76.5346, 0f)?.kind)
+        assertEquals(AlertKind.CAMERA, map.alert(3.4545, -76.5349, 0f, setOf(AlertKind.CAMERA))?.kind)
+        assertNull(map.alert(3.4545, -76.5349, 0f, emptySet()))
+    }
 }

@@ -34,10 +34,10 @@ class RoadMap(bytes: ByteArray) {
         return limit.takeIf { it > 0 }
     }
 
-    /** El aviso más cercano que queda por delante. */
-    fun alert(latitude: Double, longitude: Double, bearing: Float): RoadAlert? {
+    /** El aviso más cercano que queda por delante, entre los tipos pedidos. */
+    fun alert(latitude: Double, longitude: Double, bearing: Float, kinds: Set<AlertKind> = AlertKind.entries.toSet()): RoadAlert? {
         var nearest: RoadAlert? = null
-        visit(latitude, longitude, bearing, null) { if (it.metres < (nearest?.metres ?: Int.MAX_VALUE)) nearest = it }
+        visit(latitude, longitude, bearing, null) { if (it.kind in kinds && it.metres < (nearest?.metres ?: Int.MAX_VALUE)) nearest = it }
         return nearest
     }
 

@@ -14,6 +14,12 @@ Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
 |---|---|
 | ![Flecha, distancia, mapa, cámara, límite y velocidad](docs/images/horizontal.png) | <img src="docs/images/vertical.png" width="150" alt="Mapa arriba e indicación abajo"> |
 
+| Solo flecha | Solo mapa |
+|---|---|
+| ![Flecha grande en naranja con distancia y velocidad](docs/images/solo-flecha.png) | ![Mapa completo con la posición en cian](docs/images/solo-mapa.png) |
+
+<img src="docs/images/app.png" width="760" alt="App del celular: pulsera conectada, personalización y primeros pasos">
+
 *Pantallas de ejemplo generadas por la app con una posición fija. Pronto, fotos reales en la moto.*
 
 > [!WARNING]
@@ -27,7 +33,10 @@ Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
 - Límite de velocidad; el velocímetro se pone rojo si lo superas.
 - Avisos de cámaras, resaltos y cruces de tren. Los datos son de Colombia y funcionan sin conexión.
 - Vibración antes de girar y al acercarte a una cámara.
-- Cuatro orientaciones: brazo izquierdo, brazo derecho y vertical en ambos sentidos.
+- Al iniciar una ruta en Google Maps te ofrece verla en la pulsera, y se detiene sola al llegar.
+
+Todo se ajusta con vista previa: cuatro orientaciones, cinco colores, solo flecha o solo mapa, acercamiento, qué datos se ven
+y qué avisos vibran.
 
 ## Dispositivos probados
 
@@ -39,6 +48,7 @@ Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
 | Mi Fitness | 3.60.0i | Se reconecta y sincroniza después de usar RutaBand |
 
 La mayoría de las pantallas llegan a la pulsera en unos 0,4 s; las más lentas, en alrededor de 1 s.
+La primera, mientras se abre la app de la pulsera, puede tardar unos 5 s.
 
 **Todavía sin comprobar:** recorrido en movimiento, vibración, reconexión tras un corte y gasto de batería.
 **No funciona con Waze:** su notificación no incluye las indicaciones.
@@ -61,11 +71,11 @@ El teléfono dibuja la pantalla completa, ya girada, y la pulsera solo la muestr
 | `android/roads` | Límites y avisos de Colombia sin conexión |
 | `band-app` | App de la pulsera |
 | `docs/brand` | Logo y [guía de marca](docs/brand/README.md) |
-| `scripts` | Clave de firma, clave de la pulsera y datos de vías |
+| `scripts` | Clave de firma y datos de vías |
 
 ## Instalación
 
-Aún no hay un instalador: hay que compilarla. Necesitas JDK 17, Android SDK 35, Node.js, Python 3, `adb` y un teléfono con Android 12 o posterior.
+Aún no hay un instalador: hay que compilarla. Necesitas JDK 17, Android SDK 35, Node.js, `adb` y un teléfono con Android 12 o posterior.
 
 ```bash
 ./scripts/create-signing-key.sh            # guarda una copia de signing/ y no la publiques
@@ -77,18 +87,26 @@ adb install android/app/build/outputs/apk/debug/app-debug.apk
 La pulsera debe estar vinculada a tu cuenta en Mi Fitness. Después:
 
 1. Exporta el registro (`.zip`) de Mi Fitness. Contiene datos privados: no lo compartas.
-2. Ejecuta `python3 scripts/load-band-key.py registro.zip` y abre RutaBand.
-3. Toca **Permitir leer Google Maps** y activa el acceso.
+2. Abre RutaBand y sigue **Primeros pasos**: permisos y el ZIP, del que solo se lee la clave.
 
-Si vuelves a vincular la pulsera, la clave cambia y hay que repetir los pasos 1 y 2.
+Si vuelves a vincular la pulsera, la clave cambia y hay que cargar un ZIP nuevo.
 
 ## Uso junto a Mi Fitness
 
-La pulsera admite una sola conexión. No hace falta desvincularla ni desinstalar Mi Fitness.
+La pulsera admite una sola conexión. No hace falta desvincularla ni desinstalar Mi Fitness, solo quitarle por un rato el
+permiso *Dispositivos cercanos*. Cerrarla no basta, porque Android la reabre.
 
-1. **Antes de salir:** toca **Bluetooth de Mi Fitness** y quítale el permiso *Dispositivos cercanos*. Cerrarla no basta, porque Android la reabre.
-2. Toca **Iniciar en la pulsera** y empieza la ruta en Google Maps. La primera vez se instala la app en la pulsera.
-3. **Al llegar:** toca **Detener**, devuelve el permiso y abre Mi Fitness.
+**A mano**
+
+1. Toca **Liberar pulsera** y entra a Permisos → Dispositivos cercanos → No permitir. RutaBand se conecta sola.
+2. Inicia la ruta en Google Maps. La primera vez se instala la app en la pulsera.
+3. Al terminar, toca **Devolver pulsera** y vuelve a permitirlo.
+
+**Con un toque (opcional)**
+
+Con [Shizuku](https://shizuku.rikka.app/), RutaBand hace ese cambio por ti al empezar y al terminar. Pide activar las opciones de
+desarrollador y hay que encenderla de nuevo cada vez que reinicias el celular. RutaBand solo la usa para
+[dar o quitar ese permiso a Mi Fitness](android/app/src/main/java/co/rutaband/app/mifitness/BluetoothSwitch.kt).
 
 ## Privacidad
 

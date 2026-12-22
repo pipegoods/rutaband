@@ -1,175 +1,185 @@
 package co.rutaband.app
 
 import android.Manifest
-import android.app.Activity
-import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Matrix
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
-import co.rutaband.app.map.MapRenderer
-import co.rutaband.app.map.Position
-import co.rutaband.app.screen.Orientation
-import co.rutaband.app.screen.Screen
-import co.rutaband.app.screen.ScreenRenderer
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import co.rutaband.app.mifitness.MiFitness.OneTouch
+import co.rutaband.app.screen.Sample
+import co.rutaband.app.ui.CustomizeScreen
+import co.rutaband.app.ui.HomeActions
+import co.rutaband.app.ui.HomeScreen
+import co.rutaband.app.ui.RutaBandTheme
+import co.rutaband.app.ui.SetupActions
+import co.rutaband.app.ui.SetupScreen
+import co.rutaband.app.ui.Status
+import co.rutaband.app.ui.homeStage
 import co.rutaband.band.BandKeyStore
-import co.rutaband.navigation.Maneuver
+import co.rutaband.band.MiFitnessLog
 import co.rutaband.navigation.MapsListener
-import co.rutaband.navigation.MapsText
-import co.rutaband.roads.AlertKind
-import co.rutaband.roads.RoadAlert
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 
-/** Pone en marcha la navegación y muestra un ejemplo de cómo se verá en la pulsera. */
-class MainActivity : Activity() {
-    private val scope = MainScope()
-    private val preferences by lazy { Preferences(this) }
-    private val map by lazy { MapRenderer(this) }
-    private lateinit var status: TextView
-    private lateinit var toggle: Button
-    private lateinit var allowMaps: Button
-    private lateinit var preview: ImageView
-    private var previewJob: Job? = null
+class MainActivity : ComponentActivity() {
+    private enum class Page { HOME, SETUP, CUSTOMIZE }
+
+    private val sample = lazy { Sample(this) }
+    private var status by mutableStateOf<Status?>(null)
+    private var keyMessage by mutableStateOf<Int?>(null)
+    private var waiting: Job? = null
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        // Tras dos negativas Android ya no pregunta: solo queda la página de ajustes.
+        if (granted.isNotEmpty() && granted.values.none { it } && granted.keys.none(::shouldShowRequestPermissionRationale))
+            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+    private val chooseLog = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::importKey) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        importDebugKey()
-        status = label(22f)
-        toggle = button(R.string.start) { toggle() }
-        allowMaps = button(R.string.allow_maps) { openMapsAccess() }
-        preview = ImageView(this).apply { adjustViewBounds = true }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.rgb(24, 26, 30))
-            setPadding(48, 160, 48, 180)
-            addView(status)
-            addView(allowMaps)
-            addView(button(R.string.mi_fitness) { openMiFitness() })
-            addView(toggle)
-            addView(button(R.string.rotate) { rotate() })
-            addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, 32, 0, 16) })
-            addView(label(12f).apply { setText(R.string.map_credit) })
-        })
-        scope.launch { NavigationService.state.collect { refresh() } }
-        showPreview()
+        enableEdgeToEdge()
+        status = Status.read(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    status = Status.read(this@MainActivity).also { if (it.holdsBand) RouteOffer(this@MainActivity).hideReturn() }
+                    delay(1_000)
+                }
+            }
+        }
+        setContent { RutaBandTheme { Surface(Modifier.fillMaxSize()) { Box(Modifier.safeDrawingPadding()) { Pages() } } } }
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        waiting?.cancel()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        rutaBand.visible = true
+    }
+
+    override fun onStop() {
+        rutaBand.visible = false
+        super.onStop()
     }
 
     override fun onDestroy() {
-        map.close()
-        scope.cancel()
+        if (sample.isInitialized()) sample.value.close()
         super.onDestroy()
     }
 
-    private fun refresh() {
-        val state = NavigationService.state.value
-        val canRead = canReadMaps()
-        allowMaps.visibility = if (canRead) View.GONE else View.VISIBLE
-        toggle.setText(if (state == null) R.string.start else R.string.stop)
-        status.text = if (state == null && !canRead) getString(R.string.maps_missing) else NavigationService.describe(this, state)
-    }
-
-    private fun toggle() {
-        if (NavigationService.state.value != null) {
-            startService(NavigationService.stopIntent(this))
-            return
+    @Composable
+    private fun Pages() {
+        var page by rememberSaveable { mutableStateOf(Page.HOME) }
+        val status = status ?: return
+        val settings by rutaBand.settings.current.collectAsState()
+        val example by produceState<Pair<Bitmap, Boolean>?>(null, settings) {
+            value = sample.value.render(settings) to settings.orientation.landscape
         }
-        val missing = PERMISSIONS.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) start() else requestPermissions(missing.toTypedArray(), 1)
+        BackHandler(page != Page.HOME) { page = Page.HOME }
+        when (page) {
+            Page.HOME -> Home(status, example?.first?.takeIf { example?.second == settings.orientation.landscape }, settings.orientation.landscape,
+                setUp = { page = Page.SETUP }, customize = { page = Page.CUSTOMIZE })
+            Page.CUSTOMIZE -> CustomizeScreen(settings, example?.first?.takeIf { example?.second == settings.orientation.landscape },
+                rutaBand.settings::save, setUp = { page = Page.SETUP }, back = { page = Page.HOME })
+            Page.SETUP -> SetupScreen(status, keyMessage, remember { SetupActions(
+                bluetooth = { askPermissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) },
+                maps = ::openMapsAccess,
+                key = { chooseLog.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                location = { askPermissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
+                notifications = { askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) },
+                oneTouch = { rutaBand.miFitness.run { if (oneTouch == OneTouch.NOT_ALLOWED) askOneTouch() else open(oneTouchSetup()) } },
+                back = { page = Page.HOME },
+            ) })
+        }
     }
 
-    // La ubicación y los avisos son opcionales; sin Bluetooth no hay pulsera.
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) start()
+    @Composable
+    private fun Home(status: Status, example: Bitmap?, landscape: Boolean, setUp: () -> Unit, customize: () -> Unit) {
+        val state by NavigationService.state.collectAsState()
+        val live by NavigationService.image.collectAsState()
+        val rideEnded by NavigationService.rideEnded.collectAsState()
+        val maneuver by MapsListener.current.collectAsState()
+        val stage = homeStage(status.missing, state, status.holdsBand, status.oneTouch == OneTouch.READY, rideEnded, status.miFitness)
+        LaunchedEffect(state) { this@MainActivity.status = Status.read(this@MainActivity) }
+        HomeScreen(stage, status, state != null, state?.let { NavigationService.describe(this, it) }.orEmpty(), maneuver != null,
+            live, example, live?.let { it.width > it.height } ?: landscape, HomeActions(
+                setUp = setUp,
+                customize = customize,
+                release = { start(); changePermission(allowed = false) },
+                start = ::start,
+                stop = { startService(NavigationService.stopIntent(this)) },
+                giveBack = ::giveBack,
+            ))
     }
 
     private fun start() {
         startForegroundService(Intent(this, NavigationService::class.java))
     }
 
-    private fun canReadMaps() = getSystemService(NotificationManager::class.java)
-        .isNotificationListenerAccessGranted(ComponentName(this, MapsListener::class.java))
-
-    private fun openMapsAccess() = startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, MapsListener::class.java).flattenToString()))
-
-    private fun openMiFitness() = startActivity(
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.xiaomi.wearable")))
-
-    private fun rotate() {
-        val all = Orientation.entries
-        preferences.orientation = all[(preferences.orientation.ordinal + 1) % all.size]
-        showPreview()
+    private fun giveBack() {
+        val miFitness = rutaBand.miFitness
+        rutaBand.scope.launch { if (!miFitness.setBluetooth(true)) changePermission(allowed = true) }
     }
 
-    /** Ejemplo fijo en el centro de Cali, dibujado con el mismo código que usa la pulsera. */
-    private fun showPreview() {
-        previewJob?.cancel()
-        previewJob = scope.launch {
-            val orientation = preferences.orientation
-            val (width, height) = orientation.mapSize(guided = true)
-            val screen = Screen(sampleManeuver(), map.render(SAMPLE_POSITION, width, height), SAMPLE_POSITION.speedKmh,
-                NavigationService.clock(), limit = 30, alert = RoadAlert(AlertKind.CAMERA, 180, 30, 0))
-            val image = ScreenRenderer().render(screen, orientation)
-            preview.setImageBitmap(if (orientation.landscape) upright(image, orientation) else image)
-            if (BuildConfig.DEBUG) File(cacheDir, "screen.png").writeBytes(ScreenRenderer.png(image))
+    /** Abre los ajustes de Mi Fitness y regresa a RutaBand apenas la persona hace el cambio. */
+    private fun changePermission(allowed: Boolean) {
+        val miFitness = rutaBand.miFitness
+        open(miFitness.settings())
+        waiting = lifecycleScope.launch {
+            while (miFitness.holdsBand != allowed) delay(300)
+            startActivity(Intent(this@MainActivity, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
     }
 
-    private fun upright(image: Bitmap, orientation: Orientation): Bitmap {
-        val matrix = Matrix().apply { postRotate(-orientation.degrees.toFloat()) }
-        return Bitmap.createBitmap(image, 0, 0, image.width, image.height, matrix, true)
+    private fun openMapsAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, MapsListener::class.java).flattenToString()))
+
+    private fun open(intent: Intent) {
+        try { startActivity(intent) } catch (_: ActivityNotFoundException) { }
     }
 
-    private fun sampleManeuver(): Maneuver {
-        val icon = Bitmap.createBitmap(180, 180, Bitmap.Config.ARGB_8888)
-        getDrawable(R.drawable.ic_turn)!!.apply { setBounds(0, 0, 180, 180) }.draw(Canvas(icon))
-        return Maneuver(MapsText("120", "m", "Cl. 5", "4,2 km · 8:55 pm"), icon)
-    }
-
-    /** Solo en depuración: recoge la clave copiada con `adb run-as`, la cifra y borra el archivo. */
-    private fun importDebugKey() {
-        if (!BuildConfig.DEBUG) return
-        val file = File(filesDir, "band-key.txt").takeIf(File::exists) ?: return
-        BandKeyStore(this).save(file.readText())
-        file.delete()
-    }
-
-    private fun label(size: Float) = TextView(this).apply {
-        textSize = size
-        setTextColor(Color.WHITE)
-        gravity = Gravity.CENTER
-    }
-
-    private fun button(label: Int, action: () -> Unit) = Button(this).apply {
-        setText(label)
-        setOnClickListener { action() }
-    }
-
-    private companion object {
-        val PERMISSIONS = listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
-        val SAMPLE_POSITION = Position(3.4516, -76.5320, 30f, 38)
+    private fun importKey(uri: Uri) {
+        keyMessage = R.string.key_reading
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { contentResolver.openInputStream(uri)!!.use(MiFitnessLog::read) }.getOrNull() }
+            keyMessage = when (result) {
+                is MiFitnessLog.Result.Found -> { BandKeyStore(this@MainActivity).save(result.key); R.string.key_saved }
+                MiFitnessLog.Result.Several -> R.string.key_several
+                MiFitnessLog.Result.None -> R.string.key_none
+                null -> R.string.key_unreadable
+            }
+        }
     }
 }

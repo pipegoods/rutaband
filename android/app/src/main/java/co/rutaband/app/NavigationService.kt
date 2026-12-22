@@ -13,13 +13,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.util.Log
 import co.rutaband.app.map.MapRenderer
 import co.rutaband.app.map.Position
 import co.rutaband.app.map.positions
-import co.rutaband.app.screen.Orientation
-import co.rutaband.app.screen.Screen
 import co.rutaband.app.screen.ScreenRenderer
+import co.rutaband.app.screen.upright
+import co.rutaband.app.settings.AlertMode
+import co.rutaband.app.settings.Layout
+import co.rutaband.app.settings.Settings
 import co.rutaband.band.BandKeyStore
 import co.rutaband.band.BandLink
 import co.rutaband.band.protocol.RpkFile
@@ -39,22 +42,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** Mantiene la pulsera conectada y al día con el teléfono guardado en el bolsillo. */
 class NavigationService : Service() {
-    private data class Frame(val text: MapsText?, val position: Position?, val orientation: Orientation, val clock: String)
+    private data class Frame(val text: MapsText?, val position: Position?, val settings: Settings, val clock: String)
+
+    private data class Input(val maneuver: Maneuver?, val position: Position?, val state: BandLink.State, val settings: Settings)
 
     private val scope = MainScope()
     private val renderer = ScreenRenderer()
     private lateinit var map: MapRenderer
     private lateinit var link: BandLink
+    private val miFitness get() = rutaBand.miFitness
+    private var speedKmh = 0
 
     override fun onBind(intent: Intent?) = null
 
@@ -76,6 +86,9 @@ class NavigationService : Service() {
                 if (located) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
         if (mutableState.value == null) {
             mutableState.value = BandLink.State.Connecting
+            mutableRideEnded.value = false
+            RouteOffer(this).hide()
+            scope.launch { stopOnArrival() }
             scope.launch { keepConnected() }
             scope.launch { draw(located) }
         }
@@ -87,6 +100,8 @@ class NavigationService : Service() {
         map.close()
         scope.cancel()
         mutableState.value = null
+        mutableImage.value = null
+        rutaBand.giveBandBack()
         super.onDestroy()
     }
 
@@ -98,15 +113,40 @@ class NavigationService : Service() {
         val key = BandKeyStore(this).load() ?: return fail(R.string.no_key)
         val band = findBand() ?: return fail(R.string.no_band)
         var failures = 0
+        if (miFitness.holdsBand) miFitness.setBluetooth(false)
+        awaitRelease()
         link.connect(band, key)
         link.state.collectLatest {
             mutableState.value = it
             Log.i(TAG, "Estado: $it")
             getSystemService(NotificationManager::class.java).notify(1, notification(describe(this, it)))
-            if (it == BandLink.State.Ready) failures = 0
+            if (it == BandLink.State.Ready) {
+                failures = 0
+                mutableRideEnded.value = true
+            }
             if (it is BandLink.State.Failed && it.retry) {
-                delay(minOf(2_000L shl minOf(failures++, 4), 30_000L))
+                if (!miFitness.holdsBand) delay(minOf(2_000L shl minOf(failures++, 4), MAX_WAIT_MS))
+                awaitRelease()
                 link.connect(band, key)
+            }
+        }
+    }
+
+    /** Mientras Mi Fitness ocupe la pulsera, insistir solo estorba. Cada tanto se prueba igual, por si la soltó. */
+    private suspend fun awaitRelease() {
+        if (!miFitness.holdsBand) return
+        withTimeoutOrNull(MAX_WAIT_MS) { while (miFitness.holdsBand) delay(500) }
+        delay(500)
+    }
+
+    /** Tres minutos sin indicaciones y sin moverse: se llegó. Si nunca hubo ruta, no se detiene sola. */
+    private suspend fun stopOnArrival() {
+        var guided = false
+        MapsListener.current.map { it != null }.distinctUntilChanged().collectLatest { active ->
+            if (active) guided = true else if (guided) {
+                delay(ARRIVAL_MS)
+                while (speedKmh >= MIN_ALERT_SPEED) delay(15_000)
+                stopSelf()
             }
         }
     }
@@ -117,28 +157,33 @@ class NavigationService : Service() {
 
     private suspend fun draw(located: Boolean) {
         val here = if (located) positions(this).onStart<Position?> { emit(null) } else flowOf(null)
-        val preferences = Preferences(this)
         val roads = if (located) withContext(Dispatchers.IO) { RoadMap(assets.open("roads.bin").use { it.readBytes() }) } else null
         val turns = TurnAlert()
-        var lastCamera = 0L
+        var lastAlert = 0L
         var last: Frame? = null
-        combine(MapsListener.current, here, link.state) { maneuver, position, state -> Triple(maneuver, position, state) }
+        combine(MapsListener.current, here, link.state, rutaBand.settings.current) { maneuver, position, state, settings ->
+            Input(maneuver, position, state, settings)
+        }
             .conflate()
-            .collect { (maneuver, position, state) ->
+            .collect { (maneuver, position, state, settings) ->
+                speedKmh = position?.speedKmh ?: 0
                 if (state != BandLink.State.Ready) {
                     last = null
                     return@collect
                 }
-                val frame = Frame(maneuver?.text, position?.settled(last?.position), preferences.orientation, clock())
+                val frame = Frame(maneuver?.text, position?.settled(last?.position), settings, clock())
                 if (frame == last) return@collect
                 last = frame
-                if (maneuver == null && position == null) link.idle() else {
+                if (maneuver == null && (position == null || settings.layout == Layout.ARROW)) {
+                    link.idle()
+                    mutableImage.value = null
+                } else {
                     val alert = position?.takeIf { it.speedKmh >= MIN_ALERT_SPEED }
-                        ?.let { roads?.alert(it.latitude, it.longitude, it.bearing) }
-                    if (turns.update(maneuver?.text, position?.speedKmh ?: 0)) link.vibrate(TURN_PULSES)
-                    if (alert?.kind == AlertKind.CAMERA && alert.id != lastCamera) {
-                        lastCamera = alert.id
-                        link.vibrate(CAMERA_PULSES)
+                        ?.let { roads?.alert(it.latitude, it.longitude, it.bearing, settings.visibleAlerts) }
+                    if (turns.update(maneuver?.text, speedKmh, settings.turn)) link.vibrate(TURN_PULSES)
+                    if (alert != null && alert.id != lastAlert) {
+                        lastAlert = alert.id
+                        if (settings.mode(alert.kind) == AlertMode.BUZZ) link.vibrate(if (alert.kind == AlertKind.CAMERA) CAMERA_PULSES else 1)
                     }
                     val limit = position?.let { roads?.limit(it.latitude, it.longitude, it.bearing) }
                     show(maneuver, position, frame, limit, alert)
@@ -148,12 +193,16 @@ class NavigationService : Service() {
     }
 
     private suspend fun show(maneuver: Maneuver?, position: Position?, frame: Frame, limit: Int?, alert: RoadAlert?) {
+        val settings = frame.settings
         val image = position?.let {
-            val (width, height) = frame.orientation.mapSize(maneuver != null)
-            map.render(it, width, height)
+            settings.mapSize(maneuver != null)?.let { (width, height) -> map.render(it, width, height, settings.zoom.offset, settings.streets) }
         }
-        val screen = Screen(maneuver, image, position?.speedKmh, frame.clock, limit, alert)
-        val png = withContext(Dispatchers.Default) { ScreenRenderer.png(renderer.render(screen, frame.orientation)) }
+        val screen = settings.screen(maneuver, image, position?.speedKmh, frame.clock, limit, alert)
+        val (bitmap, png) = withContext(Dispatchers.Default) {
+            val bitmap = renderer.render(screen, settings.orientation, settings.accent.argb)
+            bitmap.upright(settings.orientation) to ScreenRenderer.png(bitmap, settings.accent.argb)
+        }
+        mutableImage.value = bitmap
         if (BuildConfig.DEBUG) File(cacheDir, "sent.png").writeBytes(png)
         link.show(png)
     }
@@ -183,6 +232,8 @@ class NavigationService : Service() {
         private const val TAG = "RutaBand"
         private const val CHANNEL = "band"
         private const val ACTION_STOP = "co.rutaband.app.STOP"
+        private const val MAX_WAIT_MS = 30_000L
+        private const val ARRIVAL_MS = 180_000L
         private const val MIN_INTERVAL_MS = 900L
         private const val MIN_ALERT_SPEED = 10
         private const val TURN_PULSES = 2
@@ -193,15 +244,27 @@ class NavigationService : Service() {
         private val mutableState = MutableStateFlow<BandLink.State?>(null)
         val state = mutableState.asStateFlow()
 
+        /** Lo último que se envió a la pulsera, al derecho. */
+        private val mutableImage = MutableStateFlow<Bitmap?>(null)
+        val image = mutableImage.asStateFlow()
+
+        /** Verdadero desde que la pulsera se conecta hasta el siguiente inicio. */
+        private val mutableRideEnded = MutableStateFlow(false)
+        val rideEnded = mutableRideEnded.asStateFlow()
+
         fun clock(): String = LocalTime.now().format(CLOCK)
         fun stopIntent(context: Context): Intent = Intent(context, NavigationService::class.java).setAction(ACTION_STOP)
 
-        fun describe(context: Context, state: BandLink.State?): String = when (state) {
-            null, BandLink.State.Disconnected -> context.getString(R.string.state_off)
-            BandLink.State.Connecting -> context.getString(R.string.state_connecting)
+        /** El motivo técnico queda en el registro; aquí va lo que la persona puede hacer. */
+        fun describe(context: Context, state: BandLink.State): String = when (state) {
+            BandLink.State.Disconnected, BandLink.State.Connecting -> context.getString(R.string.state_connecting)
             is BandLink.State.Installing -> context.getString(R.string.state_installing, state.percent)
             BandLink.State.Ready -> context.getString(R.string.state_ready)
-            is BandLink.State.Failed -> if (state.retry) context.getString(R.string.state_retry, state.reason) else state.reason
+            is BandLink.State.Failed -> when {
+                !state.retry -> state.reason
+                context.rutaBand.miFitness.holdsBand -> context.getString(R.string.busy_title)
+                else -> context.getString(R.string.state_retry)
+            }
         }
     }
 }

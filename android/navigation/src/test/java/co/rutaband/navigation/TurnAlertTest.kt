@@ -28,4 +28,10 @@ class TurnAlertTest {
         assertEquals(1400, at("1,4", "km").metres)
         assertEquals(null, at("300", "ft").metres)
     }
+
+    @Test fun `la vibracion se puede anticipar o apagar`() {
+        assertTrue(TurnAlert().update(at("200"), 50, TurnBuzz.EARLY))
+        assertFalse(TurnAlert().update(at("200"), 50, TurnBuzz.NORMAL))
+        assertFalse(TurnAlert().update(at("10"), 50, TurnBuzz.OFF))
+    }
 }

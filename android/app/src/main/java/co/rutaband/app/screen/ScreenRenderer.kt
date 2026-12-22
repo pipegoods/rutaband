@@ -23,10 +23,13 @@ import co.rutaband.roads.RoadAlert
 class ScreenRenderer {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val accent = Paint(image).apply { colorFilter = PorterDuffColorFilter(ACCENT, PorterDuff.Mode.SRC_IN) }
+    private val tint = Paint(image)
+    private var accent = Color.WHITE
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.BOLD) }
 
-    fun render(screen: Screen, orientation: Orientation): Bitmap {
+    fun render(screen: Screen, orientation: Orientation, accent: Int): Bitmap {
+        this.accent = accent
+        tint.colorFilter = PorterDuffColorFilter(accent, PorterDuff.Mode.SRC_IN)
         val bitmap = Bitmap.createBitmap(SHORT, LONG, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.BLACK)
@@ -39,20 +42,29 @@ class ScreenRenderer {
         if (screen.map != null) drawMap(canvas, screen, orientation.landscape, width.toFloat())
         when {
             maneuver == null -> Unit
-            !orientation.landscape -> drawPortrait(canvas, maneuver, screen.map != null)
+            !orientation.landscape -> drawPortrait(canvas, maneuver, screen)
             screen.map != null -> drawPanel(canvas, maneuver)
-            else -> drawWide(canvas, maneuver)
+            else -> drawWide(canvas, maneuver, screen)
         }
         return bitmap
     }
 
     // Los extremos son semicírculos: lo importante queda lejos de las esquinas.
-    private fun drawWide(c: Canvas, m: Maneuver) {
+    private fun drawWide(c: Canvas, m: Maneuver, screen: Screen) {
         val left = if (m.icon == null) 70f else 204f
+        // La columna derecha solo ocupa sitio si hay algo que mostrar en ella.
+        val right = if (screen.speedKmh != null || screen.limit != null || screen.alert != null) 415f else 470f
         drawIcon(c, m.icon, 112f, 106f, 150f)
-        drawDistance(c, m, left, 108f, 108f, 250f)
-        drawLine(c, m.text.street, left, 151f, 36f, 470f - left, ACCENT)
-        drawLine(c, m.text.footer, left, 187f, 26f, 430f - left, Color.WHITE)
+        drawDistance(c, m, left, 112f, if (screen.clock == null) 108f else 96f, minOf(250f, right - left))
+        drawLine(c, m.text.street, left, 151f, 36f, right - left, accent)
+        drawLine(c, m.text.footer, left, 187f, 26f, minOf(430f, right) - left, Color.WHITE)
+        centred {
+            screen.clock?.let { pill(c, 260f, 22f, it) }
+            drawSpeed(c, screen, LONG - 60f, SHORT - 62f)
+            // Una sola casilla: el aviso, que dura segundos, tapa el límite.
+            val top = SHORT - 132f
+            screen.alert?.let { drawAlert(c, it, LONG - 64f, top - 10f) } ?: screen.limit?.let { drawLimit(c, it, LONG - 60f, top) }
+        }
     }
 
     private fun drawPanel(c: Canvas, m: Maneuver) {
@@ -60,19 +72,25 @@ class ScreenRenderer {
         drawIcon(c, m.icon, centre, 48f, 76f)
         centred {
             drawDistance(c, m, centre, 131f, 56f, 180f)
-            drawLine(c, m.text.street, centre, 163f, 27f, 184f, ACCENT)
+            drawLine(c, m.text.street, centre, 163f, 27f, 184f, accent)
             drawLine(c, m.text.footer, centre + 6f, 190f, 18f, 148f, Color.WHITE)
         }
     }
 
-    private fun drawPortrait(c: Canvas, m: Maneuver, map: Boolean) {
+    private fun drawPortrait(c: Canvas, m: Maneuver, screen: Screen) {
         val centre = SHORT / 2f
-        if (!map) drawIcon(c, m.icon, centre, 150f, 150f) else drawIcon(c, m.icon, centre, PORTRAIT_MAP + 48f, 84f)
+        val map = screen.map != null
+        if (!map) drawIcon(c, m.icon, centre, 180f, 136f) else drawIcon(c, m.icon, centre, PORTRAIT_MAP + 48f, 84f)
         centred {
             val top = if (map) PORTRAIT_MAP + 148f else 335f
             drawDistance(c, m, centre, top, if (map) 62f else 80f, 190f)
-            drawLine(c, m.text.street, centre, top + 38f, 28f, 192f, ACCENT)
+            drawLine(c, m.text.street, centre, top + 38f, 28f, 192f, accent)
             drawLine(c, m.text.footer, centre, top + 68f, 20f, 150f, Color.WHITE)
+            if (map) return@centred
+            screen.alert?.let { drawAlert(c, it, centre, 56f) } ?: screen.clock?.let { pill(c, centre, 40f, it) }
+            val paired = screen.speedKmh != null && screen.limit != null
+            screen.limit?.let { drawLimit(c, it, if (paired) 72f else centre, 455f) }
+            drawSpeed(c, screen, if (paired) 140f else centre, 455f)
         }
     }
 
@@ -83,26 +101,30 @@ class ScreenRenderer {
         val x = left + map.width / 2f
         drawPuck(c, x, map.height * MapRenderer.PUCK_HEIGHT)
         centred {
-            pill(c, x, if (landscape) 24f else 40f, screen.clock)
-            screen.speedKmh?.let {
-                val sx = if (landscape) width - 60f else width - 38f
-                val sy = map.height - if (landscape) 62f else 36f
-                fill.color = Color.WHITE
-                c.drawCircle(sx, sy, 33f, fill)
-                fill.color = if (screen.speeding) DANGER else SPEED
-                c.drawCircle(sx, sy, 30f, fill)
-                drawFitted(c, it.toString(), sx, sy + 8f, 32f, 50f, Color.WHITE)
-                drawFitted(c, "km/h", sx, sy + 21f, 13f, 40f, Color.WHITE)
-                screen.limit?.let { limit -> drawLimit(c, limit, sx, sy - 70f) }
-            }
-            screen.alert?.let { drawAlert(c, it, left + if (landscape) 48f else 40f, if (landscape) 60f else 84f) }
+            screen.clock?.let { pill(c, x, if (landscape) 24f else 40f, it) }
+            val sx = if (landscape) width - 60f else width - 38f
+            // Con el mapa vertical a pantalla completa, la esquina inferior es curva.
+            val sy = map.height - if (landscape) 62f else if (map.height == LONG) 110f else 36f
+            drawSpeed(c, screen, sx, sy)
+            screen.limit?.let { drawLimit(c, it, sx, if (screen.speedKmh == null) sy else sy - 70f) }
+            screen.alert?.let { drawAlert(c, it, if (!landscape) 40f else if (left == 0f) 92f else left + 48f, if (landscape) 60f else 84f) }
         }
+    }
+
+    private fun drawSpeed(c: Canvas, screen: Screen, x: Float, y: Float) {
+        val speed = screen.speedKmh ?: return
+        fill.color = Color.WHITE
+        c.drawCircle(x, y, 33f, fill)
+        fill.color = if (screen.speeding) DANGER else SPEED
+        c.drawCircle(x, y, 30f, fill)
+        drawFitted(c, speed.toString(), x, y + 8f, 32f, 50f, Color.WHITE)
+        drawFitted(c, "km/h", x, y + 21f, 13f, 40f, Color.WHITE)
     }
 
     private fun drawPuck(c: Canvas, x: Float, y: Float) {
         fill.color = Color.BLACK
         c.drawCircle(x, y, 24f, fill)
-        fill.color = ACCENT
+        fill.color = accent
         c.drawPath(Path().apply {
             moveTo(x, y - 20f); lineTo(x + 15f, y + 15f); lineTo(x, y + 7f); lineTo(x - 15f, y + 15f); close()
         }, fill)
@@ -151,7 +173,7 @@ class ScreenRenderer {
     }
 
     private fun drawIcon(c: Canvas, icon: Bitmap?, x: Float, y: Float, size: Float) {
-        if (icon != null) c.drawBitmap(icon, null, RectF(x - size / 2, y - size / 2, x + size / 2, y + size / 2), accent)
+        if (icon != null) c.drawBitmap(icon, null, RectF(x - size / 2, y - size / 2, x + size / 2, y + size / 2), tint)
     }
 
     /** Número grande y unidad pequeña en la misma línea, alineados según el texto actual. */
@@ -203,15 +225,14 @@ class ScreenRenderer {
         const val PANEL = 220
         const val PORTRAIT_MAP = 270
         private const val UNIT_SCALE = 0.55f
-        private val ACCENT = Color.rgb(0, 255, 120)
         private val SPEED = Color.rgb(0, 70, 230)
         private val DANGER = Color.rgb(230, 20, 20)
         private val WARNING = Color.rgb(255, 200, 0)
 
-        fun png(bitmap: Bitmap): ByteArray {
+        fun png(bitmap: Bitmap, accent: Int): ByteArray {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            return PalettePng.encode(pixels, bitmap.width, bitmap.height)
+            return PalettePng.encode(pixels, bitmap.width, bitmap.height, accent and 0xffffff)
         }
     }
 }

@@ -14,6 +14,8 @@ import javax.crypto.spec.GCMParameterSpec
 class BandKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences("band-key", Context.MODE_PRIVATE)
 
+    val saved get() = prefs.contains(ENTRY)
+
     fun save(hex: String) {
         val key = parse(hex) ?: throw IllegalArgumentException("La clave debe tener 32 caracteres hexadecimales")
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, wrappingKey()) }

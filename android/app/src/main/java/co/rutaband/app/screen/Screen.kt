@@ -1,11 +1,12 @@
 package co.rutaband.app.screen
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import co.rutaband.navigation.Maneuver
 import co.rutaband.roads.RoadAlert
 
 /** Todo lo que se dibuja en un momento dado. Lo que falta simplemente no aparece. */
-class Screen(val maneuver: Maneuver?, val map: Bitmap?, val speedKmh: Int?, val clock: String,
+class Screen(val maneuver: Maneuver?, val map: Bitmap?, val speedKmh: Int?, val clock: String?,
              val limit: Int? = null, val alert: RoadAlert? = null) {
     /** Margen de 2 km/h por la imprecisión del GPS. */
     val speeding get() = limit != null && speedKmh != null && speedKmh > limit + 2
@@ -27,3 +28,7 @@ enum class Orientation(val degrees: Int) {
         else -> ScreenRenderer.SHORT to if (guided) ScreenRenderer.PORTRAIT_MAP else ScreenRenderer.LONG
     }
 }
+
+/** Endereza la imagen para mostrarla en el teléfono. */
+fun Bitmap.upright(orientation: Orientation): Bitmap = if (orientation == Orientation.PORTRAIT) this else
+    Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(-orientation.degrees.toFloat()) }, true)
