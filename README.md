@@ -1,4 +1,9 @@
-# RutaBand
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/rutaband-logo-on-dark.svg">
+    <img src="docs/brand/rutaband-logo-black.svg" width="420" alt="RutaBand">
+  </picture>
+</h1>
 
 **Indicaciones de Google Maps en la Xiaomi Smart Band 10, pensadas para la moto.**
 Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
@@ -55,6 +60,7 @@ El teléfono dibuja la pantalla completa, ya girada, y la pulsera solo la muestr
 | `android/navigation` | Lectura de Google Maps y aviso de giro |
 | `android/roads` | Límites y avisos de Colombia sin conexión |
 | `band-app` | App de la pulsera |
+| `docs/brand` | Logo y [guía de marca](docs/brand/README.md) |
 | `scripts` | Clave de firma, clave de la pulsera y datos de vías |
 
 ## Instalación
