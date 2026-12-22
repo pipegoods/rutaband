@@ -1,0 +1,24 @@
+# Compilación
+**/build/
+**/.gradle/
+**/.kotlin/
+**/node_modules/
+**/.tmp/
+band-app/dist/
+local.properties
+*.apk
+*.rpk
+.idea/
+*.iml
+.DS_Store
+
+# Secretos: claves de firma, clave de la pulsera y registros de Mi Fitness
+signing/
+*.pem
+*.p12
+*.keystore
+*log.zip
+
+# Copia generada al compilar
+android/app/src/main/assets/rutaband.rpk
+android/app/libs/

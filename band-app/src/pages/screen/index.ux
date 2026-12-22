@@ -1,0 +1,147 @@
+<template>
+  <div class="screen">
+    <image if="{{uri}}" class="frame" src="{{uri}}"></image>
+    <text else class="hint">Abre RutaBand en el teléfono</text>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import brightness from '@system.brightness'
+import file from '@system.file'
+import vibrator from '@system.vibrator'
+import { createAssembler } from './frames'
+
+const DIRECTORY = 'internal://files/'
+
+export default {
+  private: { uri: '' },
+
+  onInit() {
+    this.push = createAssembler()
+    this.session = Date.now().toString(36)
+    this.count = 0
+    this.writing = false
+    this.queued = null
+    this.connect = interconnect.instance()
+    this.connect.onmessage = event => this.receive(event)
+    this.connect.onclose = () => this.idle()
+    this.cleanUp()
+  },
+  onShow() {
+    this.visible = true
+    this.keepAwake(!!this.uri)
+  },
+  onHide() {
+    this.visible = false
+    this.keepAwake(false)
+  },
+  idle() {
+    this.active = false
+    this.queued = null
+    this.discard(this.uri)
+    this.uri = ''
+    this.keepAwake(false)
+  },
+  discard(uri) {
+    if (uri) file.delete({ uri })
+  },
+  onDestroy() {
+    this.keepAwake(false)
+    this.connect.onmessage = null
+    this.connect.onclose = null
+  },
+  receive(event) {
+    let msg
+    try {
+      msg = JSON.parse(typeof event === 'string' ? event : event.data)
+    } catch (e) {
+      return
+    }
+    if (!msg) return
+    if (msg.t === 'idle') this.idle()
+    if (msg.t === 'buzz') this.buzz(Math.min(msg.n, 3))
+    if (msg.t !== 'img') return
+    this.active = true
+    const bytes = this.push(msg)
+    if (bytes) this.write(msg.id, bytes)
+  },
+  // Cada imagen usa un archivo nuevo: reutilizar la ruta dejaría en pantalla la versión en caché.
+  write(id, buffer) {
+    if (this.writing) {
+      this.queued = { id, buffer }
+      return
+    }
+    this.writing = true
+    const uri = DIRECTORY + 'frame_' + this.session + '_' + this.count++ + '.png'
+    const done = () => {
+      this.writing = false
+      const next = this.queued
+      this.queued = null
+      if (next) this.write(next.id, next.buffer)
+    }
+    file.writeArrayBuffer({
+      uri,
+      buffer,
+      success: () => {
+        // Pudo llegar "idle" mientras se guardaba.
+        if (this.active) {
+          const previous = this.uri
+          this.uri = uri
+          this.discard(previous)
+          this.keepAwake(this.visible)
+          this.connect.send({ data: { t: 'shown', id } })
+        } else {
+          this.discard(uri)
+        }
+        done()
+      },
+      fail: (data, code) => {
+        console.warn('No se pudo guardar la imagen', code)
+        done()
+      }
+    })
+  },
+  buzz(count) {
+    clearTimeout(this.timer)
+    if (!(count > 0) || !this.visible) return
+    vibrator.vibrate({ mode: 'short' })
+    this.timer = setTimeout(() => this.buzz(count - 1), 300)
+  },
+  cleanUp() {
+    file.list({
+      uri: DIRECTORY,
+      success: ({ fileList }) => {
+        fileList.forEach(({ uri }) => {
+          if (/frame_/.test(uri) && uri.indexOf('frame_' + this.session) < 0) {
+            file.delete({ uri: uri.indexOf(DIRECTORY) === 0 ? uri : DIRECTORY + uri })
+          }
+        })
+      }
+    })
+  },
+  keepAwake(keepScreenOn) {
+    brightness.setKeepScreenOn({ keepScreenOn })
+  }
+}
+</script>
+
+<style>
+.screen {
+  width: 212px;
+  height: 520px;
+  background-color: #000000;
+  justify-content: center;
+  align-items: center;
+}
+.frame {
+  width: 212px;
+  height: 520px;
+}
+.hint {
+  width: 170px;
+  color: #ffffff;
+  font-size: 26px;
+  text-align: center;
+}
+</style>

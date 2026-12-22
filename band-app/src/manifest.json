@@ -1,0 +1,21 @@
+{
+  "package": "co.rutaband.app",
+  "name": "RutaBand",
+  "versionName": "0.3.0",
+  "versionCode": 3,
+  "minAPILevel": 1,
+  "icon": "/common/icon.png",
+  "deviceTypeList": ["watch"],
+  "features": [
+    { "name": "system.interconnect" },
+    { "name": "system.file" },
+    { "name": "system.brightness" },
+    { "name": "system.vibrator" }
+  ],
+  "config": { "designWidth": 212 },
+  "router": {
+    "entry": "pages/screen",
+    "pages": { "pages/screen": { "component": "index" } }
+  },
+  "display": { "backgroundColor": "#000000" }
+}

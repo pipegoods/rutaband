@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">RutaBand</string>
+    <string name="start">Iniciar en la pulsera</string>
+    <string name="stop">Detener</string>
+    <string name="allow_maps">1. Permitir leer Google Maps</string>
+    <string name="mi_fitness">2. Bluetooth de Mi Fitness</string>
+    <string name="rotate">Girar pantalla</string>
+    <string name="channel">Conexión con la pulsera</string>
+    <string name="maps_missing">Falta permitir la lectura de Google Maps</string>
+    <string name="state_off">Detenida</string>
+    <string name="state_connecting">Conectando con la pulsera…</string>
+    <string name="state_installing">Instalando en la pulsera: %1$d %%</string>
+    <string name="state_ready">Pulsera conectada</string>
+    <string name="state_retry">%1$s. Reintentando… Si sigue así, apaga el permiso Dispositivos cercanos de Mi Fitness.</string>
+    <string name="no_key">Falta la clave de la pulsera</string>
+    <string name="no_band">No hay ninguna Smart Band 10 emparejada</string>
+    <string name="map_credit">Mapa © OpenStreetMap, OpenMapTiles, OpenFreeMap</string>
+</resources>
