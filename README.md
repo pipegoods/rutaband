@@ -10,6 +10,10 @@ Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
 
 *Google Maps turn-by-turn directions, live map, speed and road alerts on the Xiaomi Smart Band 10. Android only.*
 
+<img src="docs/images/moto-noche.jpg" width="420" alt="Pulsera en el brazo izquierdo, junto al tablero de la moto, con la indicación de giro a 300 m">
+
+*Foto real, de noche y con la moto detenida. Los nombres de las calles están difuminados.*
+
 | Horizontal | Vertical |
 |---|---|
 | ![Flecha, distancia, mapa, cámara, límite y velocidad](docs/images/horizontal.png) | <img src="docs/images/vertical.png" width="150" alt="Mapa arriba e indicación abajo"> |
@@ -20,7 +24,7 @@ Fondo negro, contenido horizontal y números grandes para leer de un vistazo.
 
 <img src="docs/images/app.png" width="760" alt="App del celular: pulsera conectada, personalización y primeros pasos">
 
-*Pantallas de ejemplo generadas por la app con una posición fija. Pronto, fotos reales en la moto.*
+*Estas pantallas son ejemplos generados por la app con una posición fija.*
 
 > [!WARNING]
 > Proyecto experimental. Prepara la ruta con la moto detenida y no te distraigas con la pantalla. Los límites y
@@ -50,7 +54,9 @@ y qué avisos vibran.
 La mayoría de las pantallas llegan a la pulsera en unos 0,4 s; las más lentas, en alrededor de 1 s.
 La primera, mientras se abre la app de la pulsera, puede tardar unos 5 s.
 
-**Todavía sin comprobar:** recorrido en movimiento, vibración, reconexión tras un corte y gasto de batería.
+Probada en un primer recorrido nocturno en moto, con buena lectura de la pantalla.
+
+**Todavía sin comprobar:** lectura a pleno sol, vibración, reconexión tras un corte y gasto de batería.
 **No funciona con Waze:** su notificación no incluye las indicaciones.
 Otras pulseras, teléfonos e idiomas no se han probado. Si lo intentas, [cuéntanos](CONTRIBUTING.md).
 
